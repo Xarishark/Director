@@ -422,6 +422,7 @@ impl Backend for Controls<'_> {
                     targets: 1,
                     packets: 1,
                     paths: 1,
+                    refused: 0,
                 })
             }
             Err(e) => {

@@ -31,7 +31,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
    let _lock=OperationLock::acquire()?;let path=tvs::path()?;let expected=tvs::load(&path)?;
    let tv=find(&expected,name)?;
    match command.as_str(){
-    "wake"=>{let report=crate::tv::tv_control::Backend::wake(&mut WindowsTvControls::new(tv))?;println!("Wake request sent: {} request(s) for {} target(s) over {} network path(s). The TV’s power state has not been verified.",report.packets,report.targets,report.paths);}
+    "wake"=>{let report=crate::tv::tv_control::Backend::wake(&mut WindowsTvControls::new(tv))?;println!("Wake request sent: {} The TV’s power state has not been verified.",report.summary());}
     "off"=>{let report=tv_control::power(&mut WindowsTvControls::new(tv),PowerAction::Off)?;println!("{}\n{}",report.message,report.details);}
     "toggle"=>{let report=tv_control::toggle(&mut WindowsTvControls::new(tv))?;println!("{}\n{}",report.message,report.details);}
     "status"=>{

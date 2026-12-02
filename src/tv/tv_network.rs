@@ -109,6 +109,32 @@ pub struct WakeReport {
     pub packets: usize,
     /// Network paths (local address and destination) that sent at least one packet.
     pub paths: usize,
+    /// Paths Windows refused outright, which is how a VPN blocking local traffic shows up.
+    pub refused: usize,
+}
+const VPN_HINT: &str = "A VPN may be blocking local network access: turn on its LAN or local network option, or disconnect it.";
+impl WakeReport {
+    pub fn summary(&self) -> String {
+        let mut text = format!(
+            "{} wake request(s) sent for {} target(s) over {} network path(s).",
+            self.packets, self.targets, self.paths
+        );
+        if self.refused > 0 {
+            text.push_str(&format!(
+                " Windows refused {} path(s). If the TV doesn't wake: {VPN_HINT}",
+                self.refused
+            ));
+        }
+        text
+    }
+}
+/// Errors a VPN's kill switch or "block LAN" filter produces.
+fn refused(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(
+        error.kind(),
+        PermissionDenied | NetworkUnreachable | HostUnreachable
+    )
 }
 const NO_TARGETS: &str =
     "No wake address is saved. Edit the TV to read its network information or enter a MAC address.";
@@ -214,19 +240,30 @@ fn send(paths: &[WakePath], port: u16, targets: &[MacAddress]) -> Result<WakeRep
     for (path, error) in &failed {
         crate::diagnostics::event("tv.wake.path", "error", &format!("{}: {error}", path.label));
     }
+    let refused = failures
+        .iter()
+        .zip(&sent)
+        .filter(|(e, sent)| !**sent && e.as_ref().is_some_and(refused))
+        .count();
     if packets == 0 {
         let reason = failed
             .first()
             .map(|(_, e)| e.to_string())
             .unwrap_or_else(|| "no network path was available".into());
+        let hint = if refused > 0 {
+            format!(" {VPN_HINT}")
+        } else {
+            String::new()
+        };
         return Err(format!(
-            "Windows could not send the wake request: {reason}."
+            "Windows could not send the wake request: {reason}.{hint}"
         ));
     }
     Ok(WakeReport {
         targets: targets.len(),
         packets,
         paths: sent.iter().filter(|s| **s).count(),
+        refused,
     })
 }
 /// The local address Windows uses to reach the TV. A UDP `connect` only picks a route;
@@ -380,6 +417,27 @@ mod tests {
             (source, [192, 168, 1, 255]),
             (source, TV),
         ]
+    }
+    #[test]
+    fn refused_paths_point_at_a_blocking_vpn() {
+        use std::io::{Error, ErrorKind};
+        assert!(refused(&Error::from(ErrorKind::PermissionDenied)));
+        assert!(refused(&Error::from_raw_os_error(10013)), "WSAEACCES");
+        assert!(refused(&Error::from_raw_os_error(10051)), "WSAENETUNREACH");
+        assert!(
+            !refused(&Error::from_raw_os_error(10049)),
+            "WSAEADDRNOTAVAIL"
+        );
+        let mut report = WakeReport {
+            targets: 1,
+            packets: 6,
+            paths: 2,
+            refused: 0,
+        };
+        assert!(!report.summary().contains("VPN"));
+        report.refused = 2;
+        assert!(report.summary().contains("Windows refused 2 path(s)"));
+        assert!(report.summary().contains("VPN may be blocking"));
     }
     #[test]
     fn adapter_subnets() {
