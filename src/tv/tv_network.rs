@@ -113,14 +113,45 @@ pub struct WakeReport {
 const NO_TARGETS: &str =
     "No wake address is saved. Edit the TV to read its network information or enter a MAC address.";
 /// One way out for the magic packets: a socket bound to `source`, sending to `destination`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WakePath {
     pub source: Ipv4Addr,
     pub destination: Ipv4Addr,
+    /// Adapter name and destination kind for logs, which never record addresses.
+    pub label: String,
 }
-impl std::fmt::Display for WakePath {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} -> {}", self.source, self.destination)
+/// An up IPv4 address of a local adapter, as Windows reports it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Adapter {
+    pub name: String,
+    pub address: Ipv4Addr,
+    /// On-link prefix length, e.g. 24 for 255.255.255.0.
+    pub prefix: u8,
+    /// A VPN or other tunnel, by interface or tunnel type. Some VPNs (OpenVPN TAP, AnyConnect)
+    /// report as Ethernet, so the subnet check, not this flag, is what keeps them out.
+    pub tunnel: bool,
+    pub gateway: bool,
+}
+impl Adapter {
+    fn mask(&self) -> u32 {
+        u32::MAX
+            .checked_shl(32 - u32::from(self.prefix.min(32)))
+            .unwrap_or(0)
+    }
+    /// Whether `ip` is on this adapter's own network, reachable without a router.
+    fn contains(&self, ip: Ipv4Addr) -> bool {
+        (1..=31).contains(&self.prefix)
+            && u32::from(ip) & self.mask() == u32::from(self.address) & self.mask()
+    }
+    fn broadcast(&self) -> Option<Ipv4Addr> {
+        (1..=30)
+            .contains(&self.prefix)
+            .then(|| Ipv4Addr::from(u32::from(self.address) | !self.mask()))
+    }
+    fn usable(&self) -> bool {
+        !self.address.is_loopback()
+            && !self.address.is_link_local()
+            && !self.address.is_unspecified()
     }
 }
 /// One socket per path: an ICMP reply to one destination can fail later sends on a shared socket.
@@ -181,7 +212,7 @@ fn send(paths: &[WakePath], port: u16, targets: &[MacAddress]) -> Result<WakeRep
         .filter_map(|(path, e)| e.as_ref().map(|e| (path, e)))
         .collect();
     for (path, error) in &failed {
-        crate::diagnostics::event("tv.wake.path", "error", &format!("{path}: {error}"));
+        crate::diagnostics::event("tv.wake.path", "error", &format!("{}: {error}", path.label));
     }
     if packets == 0 {
         let reason = failed
@@ -212,29 +243,80 @@ fn route_source(tv: Ipv4Addr) -> Option<Ipv4Addr> {
         _ => None,
     }
 }
-/// Unbound, 255.255.255.255 leaves through the adapter with the lowest metric, which is
-/// often a VPN. Bound to the address that reaches the TV, Windows sends it on the TV's
-/// network instead. The unbound broadcast stays last, so a wake never does less than before.
-fn plan(tv: Option<Ipv4Addr>, route: Option<Ipv4Addr>) -> Vec<WakePath> {
-    let mut paths = vec![];
-    let mut add = |source, destination| {
-        let path = WakePath {
-            source,
-            destination,
-        };
-        if !paths.contains(&path) {
-            paths.push(path);
+#[derive(Default)]
+struct Plan(Vec<WakePath>);
+impl Plan {
+    fn add(&mut self, source: Ipv4Addr, via: &str, destination: Ipv4Addr, kind: &str) {
+        if !self
+            .0
+            .iter()
+            .any(|p| p.source == source && p.destination == destination)
+        {
+            self.0.push(WakePath {
+                source,
+                destination,
+                label: format!("{via}: {kind}"),
+            });
         }
-    };
-    if let (Some(tv), Some(source)) = (tv, route) {
-        add(source, Ipv4Addr::BROADCAST);
-        add(source, tv);
     }
-    add(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST);
+}
+/// Unbound, 255.255.255.255 leaves through the adapter with the lowest metric, which is
+/// often a VPN. Bound to an address on the TV's own network, Windows sends it there instead.
+/// That network is found by subnet, not by route: a VPN that claims the TV's subnet wins the
+/// route lookup. The unbound broadcast stays last, so a wake never does less than before.
+fn plan(tv: Option<Ipv4Addr>, route: Option<Ipv4Addr>, adapters: &[Adapter]) -> Vec<WakePath> {
+    let mut plan = Plan::default();
     if let Some(tv) = tv {
-        add(Ipv4Addr::UNSPECIFIED, tv);
+        let on_link: Vec<_> = adapters
+            .iter()
+            .filter(|a| a.usable() && a.contains(tv))
+            .collect();
+        // A tunnel that claims the TV's subnet is used only when no real adapter does.
+        let mut chosen: Vec<_> = on_link.iter().filter(|a| !a.tunnel).copied().collect();
+        if chosen.is_empty() {
+            chosen = on_link;
+        }
+        chosen.sort_by_key(|a| Some(a.address) != route);
+        for adapter in &chosen {
+            plan.add(
+                adapter.address,
+                &adapter.name,
+                Ipv4Addr::BROADCAST,
+                "broadcast",
+            );
+            if let Some(subnet) = adapter.broadcast() {
+                plan.add(adapter.address, &adapter.name, subnet, "subnet broadcast");
+            }
+            plan.add(adapter.address, &adapter.name, tv, "TV");
+        }
+        if let (true, Some(source)) = (adapters.is_empty(), route) {
+            // Adapters could not be listed: the route is the best guess.
+            plan.add(source, "route to TV", Ipv4Addr::BROADCAST, "broadcast");
+            plan.add(source, "route to TV", tv, "TV");
+        }
     }
-    paths
+    plan.add(
+        Ipv4Addr::UNSPECIFIED,
+        "default",
+        Ipv4Addr::BROADCAST,
+        "broadcast",
+    );
+    if let Some(tv) = tv {
+        plan.add(Ipv4Addr::UNSPECIFIED, "default", tv, "TV");
+    }
+    plan.0
+}
+fn adapters() -> Vec<Adapter> {
+    #[cfg(windows)]
+    match crate::tv::windows_adapters::list() {
+        Ok(adapters) => adapters,
+        Err(e) => {
+            crate::diagnostics::event("tv.wake.adapters", "error", &e);
+            vec![]
+        }
+    }
+    #[cfg(not(windows))]
+    vec![]
 }
 /// Dispatch only: successful UDP transmission is not evidence that the panel woke.
 pub fn wake(tv_address: &str, addresses: &NetworkAddresses) -> Result<WakeReport, String> {
@@ -244,13 +326,13 @@ pub fn wake(tv_address: &str, addresses: &NetworkAddresses) -> Result<WakeReport
     }
     let tv = tv_address.parse::<Ipv4Addr>().ok();
     let route = tv.and_then(route_source);
-    let paths = plan(tv, route);
+    let paths = plan(tv, route, &adapters());
     crate::diagnostics::event(
         "tv.wake.paths",
         "planned",
         &paths
             .iter()
-            .map(ToString::to_string)
+            .map(|p| p.label.as_str())
             .collect::<Vec<_>>()
             .join(", "),
     );
@@ -259,35 +341,107 @@ pub fn wake(tv_address: &str, addresses: &NetworkAddresses) -> Result<WakeReport
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn path(source: [u8; 4], destination: [u8; 4]) -> WakePath {
-        WakePath {
-            source: source.into(),
-            destination: destination.into(),
+    type Pair = ([u8; 4], [u8; 4]);
+    fn pairs(paths: &[WakePath]) -> Vec<Pair> {
+        paths
+            .iter()
+            .map(|p| (p.source.octets(), p.destination.octets()))
+            .collect()
+    }
+    fn adapter(name: &str, address: [u8; 4], prefix: u8, tunnel: bool) -> Adapter {
+        Adapter {
+            name: name.into(),
+            address: address.into(),
+            prefix,
+            tunnel,
+            gateway: !tunnel,
         }
     }
+    const TV: [u8; 4] = [192, 168, 1, 20];
+    const LAN: [u8; 4] = [192, 168, 1, 5];
+    const DEFAULT: [Pair; 2] = [([0; 4], [255; 4]), ([0; 4], TV)];
+    fn on_link(source: [u8; 4]) -> [Pair; 3] {
+        [
+            (source, [255; 4]),
+            (source, [192, 168, 1, 255]),
+            (source, TV),
+        ]
+    }
     #[test]
-    fn wake_binds_to_the_address_that_reaches_the_tv() {
-        let tv = Some(Ipv4Addr::new(192, 168, 1, 20));
-        let lan = Some(Ipv4Addr::new(192, 168, 1, 5));
+    fn adapter_subnets() {
+        let a = adapter("Ethernet", LAN, 24, false);
+        assert!(a.contains(TV.into()) && !a.contains([192, 168, 2, 20].into()));
+        assert_eq!(a.broadcast(), Some([192, 168, 1, 255].into()));
+        let wide = adapter("Ethernet", [10, 1, 2, 3], 8, false);
+        assert_eq!(wide.broadcast(), Some([10, 255, 255, 255].into()));
+        let host = adapter("WireGuard", [10, 0, 0, 2], 32, true);
+        assert!(!host.contains([10, 0, 0, 2].into()) && host.broadcast().is_none());
+        assert!(adapter("x", [10, 0, 0, 2], 31, false).broadcast().is_none());
+        assert!(!adapter("x", [10, 0, 0, 2], 0, false).contains(TV.into()));
+    }
+    #[test]
+    fn wake_without_adapter_list_uses_the_route_then_the_default() {
+        let tv = Some(TV.into());
         assert_eq!(
-            plan(tv, lan),
+            pairs(&plan(tv, Some(LAN.into()), &[])),
+            [(LAN, [255; 4]), (LAN, TV), DEFAULT[0], DEFAULT[1]]
+        );
+        // Without a route the wake does what it did before, plus unicast.
+        assert_eq!(pairs(&plan(tv, None, &[])), DEFAULT);
+        assert_eq!(pairs(&plan(None, None, &[])), [DEFAULT[0]]);
+        assert_eq!(route_source(Ipv4Addr::LOCALHOST), None);
+    }
+    #[test]
+    fn wake_leaves_through_the_tvs_network_not_the_vpn() {
+        let tv = Some(TV.into());
+        let ethernet = adapter("Ethernet", LAN, 24, false);
+        // A low-metric VPN: the route to the TV still goes through Ethernet.
+        let wireguard = adapter("WireGuard", [10, 0, 0, 2], 32, true);
+        let paths = plan(tv, Some(LAN.into()), &[wireguard.clone(), ethernet.clone()]);
+        assert_eq!(pairs(&paths), [on_link(LAN).as_slice(), &DEFAULT].concat());
+        assert!(
+            paths.iter().all(|p| !p.label.contains("192.168")),
+            "logs never record addresses"
+        );
+        assert_eq!(paths[1].label, "Ethernet: subnet broadcast");
+        // A VPN that wins the route lookup (subnet routes) is still not used.
+        let tailscale = adapter("Tailscale", [100, 64, 0, 2], 32, true);
+        let paths = plan(
+            tv,
+            Some([100, 64, 0, 2].into()),
+            &[tailscale, ethernet.clone()],
+        );
+        assert_eq!(pairs(&paths), [on_link(LAN).as_slice(), &DEFAULT].concat());
+        // Neither is a tunnel claiming the TV's subnet next to a real adapter.
+        let overlapping = adapter("Corporate VPN", [192, 168, 1, 200], 24, true);
+        let paths = plan(
+            tv,
+            Some([192, 168, 1, 200].into()),
+            &[overlapping.clone(), ethernet],
+        );
+        assert_eq!(pairs(&paths), [on_link(LAN).as_slice(), &DEFAULT].concat());
+        // ...unless nothing else is on that subnet.
+        let paths = plan(tv, None, &[overlapping]);
+        assert_eq!(
+            pairs(&paths),
+            [on_link([192, 168, 1, 200]).as_slice(), &DEFAULT].concat()
+        );
+    }
+    #[test]
+    fn wake_uses_every_adapter_on_the_tvs_network_route_first() {
+        let tv = Some(TV.into());
+        let wifi = adapter("Wi-Fi", [192, 168, 1, 6], 24, false);
+        let ethernet = adapter("Ethernet", LAN, 24, false);
+        let link_local = adapter("Ethernet 2", [169, 254, 1, 20], 16, false);
+        let paths = plan(tv, Some(LAN.into()), &[link_local, wifi, ethernet]);
+        assert_eq!(
+            pairs(&paths),
             [
-                path([192, 168, 1, 5], [255; 4]),
-                path([192, 168, 1, 5], [192, 168, 1, 20]),
-                path([0; 4], [255; 4]),
-                path([0; 4], [192, 168, 1, 20]),
+                on_link(LAN).as_slice(),
+                &on_link([192, 168, 1, 6]),
+                &DEFAULT
             ]
-        );
-        // Without a route the wake does exactly what it did before, plus unicast.
-        assert_eq!(
-            plan(tv, None),
-            [path([0; 4], [255; 4]), path([0; 4], [192, 168, 1, 20])]
-        );
-        assert_eq!(plan(None, None), [path([0; 4], [255; 4])]);
-        assert_eq!(
-            route_source(Ipv4Addr::LOCALHOST),
-            None,
-            "loopback is never a wake source"
+            .concat()
         );
     }
     #[test]
@@ -330,13 +484,15 @@ mod tests {
         let good = WakePath {
             source: Ipv4Addr::LOCALHOST,
             destination: Ipv4Addr::LOCALHOST,
+            label: "loopback".into(),
         };
         // No local adapter owns this documentation address, so its socket cannot open.
         let broken = WakePath {
             source: Ipv4Addr::new(203, 0, 113, 1),
             destination: Ipv4Addr::LOCALHOST,
+            label: "missing".into(),
         };
-        let report = send(&[broken, good], port, &[mac]).unwrap();
+        let report = send(&[broken.clone(), good.clone()], port, &[mac]).unwrap();
         assert_eq!((report.packets, report.paths, report.targets), (3, 1, 1));
         for _ in 0..3 {
             let mut data = [0; 103];
