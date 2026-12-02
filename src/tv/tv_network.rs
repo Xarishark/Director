@@ -107,47 +107,104 @@ pub fn magic_packet(mac: MacAddress) -> [u8; 102] {
 pub struct WakeReport {
     pub targets: usize,
     pub packets: usize,
+    /// Network paths (local address and destination) that sent at least one packet.
+    pub paths: usize,
 }
-fn dispatch(
-    socket: &UdpSocket,
-    destination: SocketAddrV4,
-    targets: &[MacAddress],
-) -> Result<WakeReport, String> {
+const NO_TARGETS: &str =
+    "No wake address is saved. Edit the TV to read its network information or enter a MAC address.";
+/// One way out for the magic packets: a socket bound to `source`, sending to `destination`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WakePath {
+    pub source: Ipv4Addr,
+    pub destination: Ipv4Addr,
+}
+impl std::fmt::Display for WakePath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} -> {}", self.source, self.destination)
+    }
+}
+/// One socket per path: an ICMP reply to one destination can fail later sends on a shared socket.
+fn open(source: Ipv4Addr) -> std::io::Result<UdpSocket> {
+    let socket = UdpSocket::bind((source, 0))?;
+    socket.set_broadcast(true)?;
+    socket.set_write_timeout(Some(Duration::from_secs(2)))?;
+    Ok(socket)
+}
+/// Sends every target on every path, three rounds. A failing path never stops the others:
+/// one refused adapter (a VPN, a dropped Wi-Fi link) must not cancel the wake.
+fn send(paths: &[WakePath], port: u16, targets: &[MacAddress]) -> Result<WakeReport, String> {
     if targets.is_empty() {
-        return Err("No wake address is saved. Edit the TV to read its network information or enter a MAC address.".into());
+        return Err(NO_TARGETS.into());
+    }
+    let mut sockets = Vec::with_capacity(paths.len());
+    let mut failures: Vec<Option<std::io::Error>> = Vec::with_capacity(paths.len());
+    for path in paths {
+        match open(path.source) {
+            Ok(socket) => {
+                sockets.push(Some(socket));
+                failures.push(None);
+            }
+            Err(e) => {
+                sockets.push(None);
+                failures.push(Some(e));
+            }
+        }
     }
     let mut packets = 0;
+    let mut sent = vec![false; paths.len()];
     for round in 0..3 {
-        for mac in targets {
-            let packet = magic_packet(*mac);
-            let sent=socket.send_to(&packet,destination).map_err(|e|format!("Wake dispatch stopped after {packets} packets: {e}. A wake request may already have been sent."))?;
-            if sent != packet.len() {
-                return Err("Windows did not send a complete wake packet.".into());
+        for (index, path) in paths.iter().enumerate() {
+            let Some(socket) = &sockets[index] else {
+                continue;
+            };
+            for mac in targets {
+                let packet = magic_packet(*mac);
+                match socket.send_to(&packet, SocketAddrV4::new(path.destination, port)) {
+                    Ok(size) if size == packet.len() => {
+                        packets += 1;
+                        sent[index] = true;
+                    }
+                    Ok(_) => {
+                        failures[index] = Some(std::io::Error::other("incomplete wake packet"));
+                    }
+                    Err(e) => failures[index] = Some(e),
+                }
             }
-            packets += 1;
         }
         if round < 2 {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
+    let failed: Vec<_> = paths
+        .iter()
+        .zip(&failures)
+        .filter_map(|(path, e)| e.as_ref().map(|e| (path, e)))
+        .collect();
+    for (path, error) in &failed {
+        crate::diagnostics::event("tv.wake.path", "error", &format!("{path}: {error}"));
+    }
+    if packets == 0 {
+        let reason = failed
+            .first()
+            .map(|(_, e)| e.to_string())
+            .unwrap_or_else(|| "no network path was available".into());
+        return Err(format!(
+            "Windows could not send the wake request: {reason}."
+        ));
+    }
     Ok(WakeReport {
         targets: targets.len(),
         packets,
+        paths: sent.iter().filter(|s| **s).count(),
     })
 }
 /// Dispatch only: successful UDP transmission is not evidence that the panel woke.
 pub fn wake(addresses: &NetworkAddresses) -> Result<WakeReport, String> {
-    let targets = addresses.targets();
-    if targets.is_empty() {
-        return Err("No wake address is saved. Edit the TV to read its network information or enter a MAC address.".into());
-    }
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
-        .map_err(|e| format!("Could not open the wake connection: {e}"))?;
-    socket.set_broadcast(true).map_err(|e| e.to_string())?;
-    socket
-        .set_write_timeout(Some(Duration::from_secs(2)))
-        .map_err(|e| e.to_string())?;
-    dispatch(&socket, SocketAddrV4::new(Ipv4Addr::BROADCAST, 9), &targets)
+    let paths = [WakePath {
+        source: Ipv4Addr::UNSPECIFIED,
+        destination: Ipv4Addr::BROADCAST,
+    }];
+    send(&paths, 9, &addresses.targets())
 }
 #[cfg(test)]
 mod tests {
@@ -187,17 +244,25 @@ mod tests {
         receiver
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let std::net::SocketAddr::V4(destination) = receiver.local_addr().unwrap() else {
-            panic!()
+        let port = receiver.local_addr().unwrap().port();
+        let good = WakePath {
+            source: Ipv4Addr::LOCALHOST,
+            destination: Ipv4Addr::LOCALHOST,
         };
-        let report = dispatch(&sender, destination, &[mac]).unwrap();
-        assert_eq!(report.packets, 3);
+        // No local adapter owns this documentation address, so its socket cannot open.
+        let broken = WakePath {
+            source: Ipv4Addr::new(203, 0, 113, 1),
+            destination: Ipv4Addr::LOCALHOST,
+        };
+        let report = send(&[broken, good], port, &[mac]).unwrap();
+        assert_eq!((report.packets, report.paths, report.targets), (3, 1, 1));
         for _ in 0..3 {
             let mut data = [0; 103];
             let size = receiver.recv(&mut data).unwrap();
             assert_eq!(&data[..size], &packet);
         }
-        assert!(dispatch(&sender, destination, &[]).is_err());
+        assert!(send(&[good], port, &[]).is_err());
+        assert!(send(&[broken], port, &[mac]).is_err());
+        assert!(send(&[], port, &[mac]).is_err());
     }
 }

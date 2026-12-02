@@ -421,6 +421,7 @@ impl Backend for Controls<'_> {
                 Ok(crate::tv::tv_network::WakeReport {
                     targets: 1,
                     packets: 1,
+                    paths: 1,
                 })
             }
             Err(e) => {
