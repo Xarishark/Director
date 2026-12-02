@@ -128,10 +128,7 @@ pub fn power(backend: &mut impl Backend, action: PowerAction) -> Result<Report, 
             Ok(Report {
                 effect: Effect::WakeSent,
                 message: "Wake request sent.".into(),
-                details: format!(
-                    "{} wake request(s) sent for {} target(s). Physical wake has not been verified.",
-                    sent.packets, sent.targets
-                ),
+                details: format!("{} Physical wake has not been verified.", sent.summary()),
             })
         }
         PowerAction::Off => {
@@ -302,6 +299,8 @@ mod tests {
             Ok(WakeReport {
                 targets: 1,
                 packets: 3,
+                paths: 1,
+                refused: 0,
             })
         }
         fn off(&mut self) -> Result<(), String> {

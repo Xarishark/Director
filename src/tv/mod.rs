@@ -11,6 +11,8 @@ pub mod tv_report;
 pub mod tv_setup;
 pub mod tvs;
 #[cfg(windows)]
+pub mod windows_adapters;
+#[cfg(windows)]
 pub mod windows_android_tv;
 #[cfg(windows)]
 pub mod windows_lg;

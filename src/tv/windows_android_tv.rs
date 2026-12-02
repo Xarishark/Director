@@ -421,6 +421,8 @@ impl Backend for Controls<'_> {
                 Ok(crate::tv::tv_network::WakeReport {
                     targets: 1,
                     packets: 1,
+                    paths: 1,
+                    refused: 0,
                 })
             }
             Err(e) => {
@@ -429,7 +431,7 @@ impl Backend for Controls<'_> {
                         "{e} Enable Screenless service / network standby on the TV, or configure its wake MAC address."
                     ))
                 } else {
-                    crate::tv::tv_network::wake(&self.tv.network)
+                    crate::tv::tv_network::wake(&self.tv.address, &self.tv.network)
                 }
             }
         }

@@ -71,7 +71,7 @@ Back up that folder before running the app against your real settings for testin
 
 - **Unit tests** use fake backends for audio, displays, FPS and scenes, and cover no-op detection, partial failure and recovery, stale writes, and corrupt or unknown-version files.
 - **TV transport tests** run against loopback WebSocket and TLS servers in the test process, plus DPAPI tampering checks. They never contact a real TV, so they don't prove compatibility with a particular model.
-- **Wake-on-LAN tests** send magic packets only to a loopback receiver.
+- **Wake-on-LAN tests** send magic packets only to a loopback receiver, and check adapter choice against made-up adapter lists (VPNs, a second adapter on the same subnet, a changed network). One test lists the real adapters without sending anything.
 - **Ignored tests** (`cargo test -- --ignored <name>`) open preview fixtures with in-memory data for visual checks: `gui::preset_cards_preview::cards_fixture`, `gui::fps_ui::fps_fixture`, `gui::tv_ui::native_preview::guide_fixture` and `gui::tv_controls_ui::native_preview::controls_fixture`. They save nothing and contact no device. Some write their state to `target\preview\` for inspection. Production builds have no fixture entry point.
 - `tv::windows_samsung::samsung_tls_fixture` needs a hand-started local TLS server and is meant for manual runs only.
 

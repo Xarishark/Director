@@ -1129,7 +1129,7 @@ impl crate::tv::tv_control::Backend for WindowsTvControls<'_> {
         Ok(lg_protocol::mapped_input(&self.devices, &message))
     }
     fn wake(&mut self) -> Result<crate::tv::tv_network::WakeReport, String> {
-        crate::tv::tv_network::wake(&self.tv.network)
+        crate::tv::tv_network::wake(&self.tv.address, &self.tv.network)
     }
     fn off(&mut self) -> Result<(), String> {
         let message = self

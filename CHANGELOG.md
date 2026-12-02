@@ -5,6 +5,7 @@ Each release's installer and full notes are on [GitHub Releases](https://github.
 ## Unreleased
 
 - **Updates**: Director checks GitHub for a newer version when the window opens and offers **Install update**, which downloads setup, verifies its SHA-256 checksum and starts it. Turn the check off or check by hand in **Options → About**; `director update [--install]` does the same from a terminal.
+- **Wake with a VPN**: Wake-on-LAN sends through the network adapter on the TV's subnet, so a connected VPN no longer swallows the wake packets. It also sends to the subnet's broadcast address and the TV's IP address, keeps going when one adapter fails, and names a VPN that blocks local traffic as the likely cause when Windows refuses the packets.
 
 ## 0.13.0 (2026-11-08)
 
