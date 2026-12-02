@@ -12,6 +12,7 @@ Common causes:
 - **A display preset no longer matches your hardware.** A new cable, port or driver can change a screen's Windows device path. Edit the preset, or capture it again.
 - **A saved audio device has a new ID.** Use **Relink device…** in the scene's Sound step. See [Sound](SOUND.md).
 - **The TV didn't respond.** Check that it's on the same network, has the same IP address, and has network standby or mobile power-on enabled for Wake. See [TVs](TVS.md).
+- **Wake works without a VPN but not with it.** Some VPNs block local network traffic while connected (often called a kill switch or "block LAN"). Turn on the VPN's option to allow local network access, or disconnect it to wake the TV. Director names the VPN as a likely cause when Windows refuses the wake packets. Many VPNs drop them silently instead, so Director can't always tell.
 
 ## Logs
 
