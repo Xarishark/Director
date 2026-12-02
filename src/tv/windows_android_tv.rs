@@ -430,7 +430,7 @@ impl Backend for Controls<'_> {
                         "{e} Enable Screenless service / network standby on the TV, or configure its wake MAC address."
                     ))
                 } else {
-                    crate::tv::tv_network::wake(&self.tv.network)
+                    crate::tv::tv_network::wake(&self.tv.address, &self.tv.network)
                 }
             }
         }

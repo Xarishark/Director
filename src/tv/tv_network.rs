@@ -198,17 +198,98 @@ fn send(paths: &[WakePath], port: u16, targets: &[MacAddress]) -> Result<WakeRep
         paths: sent.iter().filter(|s| **s).count(),
     })
 }
+/// The local address Windows uses to reach the TV. A UDP `connect` only picks a route;
+/// nothing is sent.
+fn route_source(tv: Ipv4Addr) -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((tv, 9)).ok()?;
+    match socket.local_addr().ok()? {
+        std::net::SocketAddr::V4(local)
+            if !local.ip().is_unspecified() && !local.ip().is_loopback() =>
+        {
+            Some(*local.ip())
+        }
+        _ => None,
+    }
+}
+/// Unbound, 255.255.255.255 leaves through the adapter with the lowest metric, which is
+/// often a VPN. Bound to the address that reaches the TV, Windows sends it on the TV's
+/// network instead. The unbound broadcast stays last, so a wake never does less than before.
+fn plan(tv: Option<Ipv4Addr>, route: Option<Ipv4Addr>) -> Vec<WakePath> {
+    let mut paths = vec![];
+    let mut add = |source, destination| {
+        let path = WakePath {
+            source,
+            destination,
+        };
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    };
+    if let (Some(tv), Some(source)) = (tv, route) {
+        add(source, Ipv4Addr::BROADCAST);
+        add(source, tv);
+    }
+    add(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST);
+    if let Some(tv) = tv {
+        add(Ipv4Addr::UNSPECIFIED, tv);
+    }
+    paths
+}
 /// Dispatch only: successful UDP transmission is not evidence that the panel woke.
-pub fn wake(addresses: &NetworkAddresses) -> Result<WakeReport, String> {
-    let paths = [WakePath {
-        source: Ipv4Addr::UNSPECIFIED,
-        destination: Ipv4Addr::BROADCAST,
-    }];
-    send(&paths, 9, &addresses.targets())
+pub fn wake(tv_address: &str, addresses: &NetworkAddresses) -> Result<WakeReport, String> {
+    let targets = addresses.targets();
+    if targets.is_empty() {
+        return Err(NO_TARGETS.into());
+    }
+    let tv = tv_address.parse::<Ipv4Addr>().ok();
+    let route = tv.and_then(route_source);
+    let paths = plan(tv, route);
+    crate::diagnostics::event(
+        "tv.wake.paths",
+        "planned",
+        &paths
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
+    );
+    send(&paths, 9, &targets)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn path(source: [u8; 4], destination: [u8; 4]) -> WakePath {
+        WakePath {
+            source: source.into(),
+            destination: destination.into(),
+        }
+    }
+    #[test]
+    fn wake_binds_to_the_address_that_reaches_the_tv() {
+        let tv = Some(Ipv4Addr::new(192, 168, 1, 20));
+        let lan = Some(Ipv4Addr::new(192, 168, 1, 5));
+        assert_eq!(
+            plan(tv, lan),
+            [
+                path([192, 168, 1, 5], [255; 4]),
+                path([192, 168, 1, 5], [192, 168, 1, 20]),
+                path([0; 4], [255; 4]),
+                path([0; 4], [192, 168, 1, 20]),
+            ]
+        );
+        // Without a route the wake does exactly what it did before, plus unicast.
+        assert_eq!(
+            plan(tv, None),
+            [path([0; 4], [255; 4]), path([0; 4], [192, 168, 1, 20])]
+        );
+        assert_eq!(plan(None, None), [path([0; 4], [255; 4])]);
+        assert_eq!(
+            route_source(Ipv4Addr::LOCALHOST),
+            None,
+            "loopback is never a wake source"
+        );
+    }
     #[test]
     fn validates_and_normalizes_network_addresses() {
         let mac: MacAddress = "00-11-22-aa-bb-cc".parse().unwrap();
@@ -236,6 +317,7 @@ mod tests {
     fn wake_packet_is_exact_and_udp_dispatch_is_bounded() {
         let mac: MacAddress = "00:11:22:33:44:55".parse().unwrap();
         let packet = magic_packet(mac);
+        assert!(wake("192.168.1.20", &NetworkAddresses::default()).is_err());
         assert_eq!(&packet[..6], &[255; 6]);
         for chunk in packet[6..].as_chunks::<6>().0 {
             assert_eq!(chunk, &[0, 17, 34, 51, 68, 85]);

@@ -100,7 +100,7 @@ impl Backend for Controls<'_> {
         Ok(None)
     }
     fn wake(&mut self) -> Result<crate::tv::tv_network::WakeReport, String> {
-        crate::tv::tv_network::wake(&self.tv.network)
+        crate::tv::tv_network::wake(&self.tv.address, &self.tv.network)
     }
     fn off(&mut self) -> Result<(), String> {
         let socket = connect(self.tv)?;
