@@ -259,6 +259,17 @@ impl Plan {
             });
         }
     }
+    fn broadcasts(&mut self, adapter: &Adapter) {
+        self.add(
+            adapter.address,
+            &adapter.name,
+            Ipv4Addr::BROADCAST,
+            "broadcast",
+        );
+        if let Some(subnet) = adapter.broadcast() {
+            self.add(adapter.address, &adapter.name, subnet, "subnet broadcast");
+        }
+    }
 }
 /// Unbound, 255.255.255.255 leaves through the adapter with the lowest metric, which is
 /// often a VPN. Bound to an address on the TV's own network, Windows sends it there instead.
@@ -278,16 +289,19 @@ fn plan(tv: Option<Ipv4Addr>, route: Option<Ipv4Addr>, adapters: &[Adapter]) -> 
         }
         chosen.sort_by_key(|a| Some(a.address) != route);
         for adapter in &chosen {
-            plan.add(
-                adapter.address,
-                &adapter.name,
-                Ipv4Addr::BROADCAST,
-                "broadcast",
-            );
-            if let Some(subnet) = adapter.broadcast() {
-                plan.add(adapter.address, &adapter.name, subnet, "subnet broadcast");
-            }
+            plan.broadcasts(adapter);
             plan.add(adapter.address, &adapter.name, tv, "TV");
+        }
+        if chosen.is_empty() {
+            // The saved IP is on no local subnet: the PC or the network changed. Broadcast on
+            // every real network adapter, skipping VPNs and host-only virtual switches
+            // (no gateway), so the TV's MAC address isn't sent where it can't be.
+            for adapter in adapters
+                .iter()
+                .filter(|a| a.usable() && !a.tunnel && a.gateway)
+            {
+                plan.broadcasts(adapter);
+            }
         }
         if let (true, Some(source)) = (adapters.is_empty(), route) {
             // Adapters could not be listed: the route is the best guess.
@@ -442,6 +456,30 @@ mod tests {
                 &DEFAULT
             ]
             .concat()
+        );
+    }
+    #[test]
+    fn wake_falls_back_to_real_adapters_when_no_subnet_holds_the_tv() {
+        // The saved IP is on 192.168.1.0/24, but the PC is now on 10.0.5.0/24.
+        let tv = Some(TV.into());
+        let ethernet = adapter("Ethernet", [10, 0, 5, 7], 24, false);
+        let wireguard = adapter("WireGuard", [10, 0, 0, 2], 32, true);
+        let mut host_only = adapter("vEthernet (WSL)", [172, 20, 0, 1], 20, false);
+        host_only.gateway = false;
+        let link_local = adapter("Ethernet 2", [169, 254, 1, 20], 16, false);
+        let paths = plan(
+            tv,
+            Some([10, 0, 0, 2].into()),
+            &[wireguard, host_only, link_local, ethernet],
+        );
+        assert_eq!(
+            pairs(&paths),
+            [
+                ([10, 0, 5, 7], [255; 4]),
+                ([10, 0, 5, 7], [10, 0, 5, 255]),
+                DEFAULT[0],
+                DEFAULT[1]
+            ]
         );
     }
     #[test]
