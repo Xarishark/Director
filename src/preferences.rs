@@ -25,6 +25,9 @@ pub struct Preferences {
     /// Ask GitHub for a newer Director version when the window opens.
     #[serde(default = "default_true")]
     pub check_for_updates: bool,
+    /// When RTSS isn't running, apply the rest of a scene and leave its FPS limit out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip_fps_without_rtss: bool,
 }
 fn default_true() -> bool {
     true
@@ -45,6 +48,7 @@ impl Default for Preferences {
             hide_next_scene_tip: false,
             tv_input_guard_seconds: default_input_guard(),
             check_for_updates: true,
+            skip_fps_without_rtss: false,
         }
     }
 }
@@ -56,6 +60,7 @@ impl Preferences {
             input_guard_seconds: self
                 .tv_input_guard_seconds
                 .min(crate::tv::tv_input_guard::MAX_SECONDS),
+            skip_unavailable_fps: self.skip_fps_without_rtss,
         }
     }
     pub fn audio_policy(&self) -> crate::audio::FailurePolicy {
@@ -137,12 +142,19 @@ mod tests {
             hide_next_scene_tip: true,
             tv_input_guard_seconds: 0,
             check_for_updates: false,
+            skip_fps_without_rtss: true,
         };
         save(&path, &initial, &hidden).unwrap();
         assert_eq!(load(&path).unwrap(), hidden);
         assert_eq!(hidden.scene_policy().input_guard_seconds, 0);
+        assert!(hidden.scene_policy().skip_unavailable_fps);
+        // Off is the default and isn't written, so older versions still read the file.
+        let written = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert!(written.contains("skip_fps_without_rtss"));
         save(&path, &hidden, &initial).unwrap();
         assert_eq!(load(&path).unwrap(), initial);
+        let written = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert!(!written.contains("skip_fps_without_rtss"));
         save(&path, &initial, &hidden).unwrap();
         assert!(save(&path, &initial, &initial).is_err());
         let future = br#"{"version":99,"preferences":{"hide_tv_setup_tip":false}}"#;

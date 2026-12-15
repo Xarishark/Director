@@ -345,16 +345,24 @@ struct Rtss {
     flags: unsafe extern "C" fn() -> u32,
     set_flags: unsafe extern "C" fn(u32, u32) -> u32,
 }
+/// RTSS's main window, which exists only while RTSS runs.
+fn rtss_window() -> Handle {
+    unsafe {
+        let a = FindWindowW(ptr::null(), wide("RTSS").as_ptr());
+        if a.is_null() {
+            FindWindowW(ptr::null(), wide("RivaTuner Statistics Server").as_ptr())
+        } else {
+            a
+        }
+    }
+}
+/// Whether RTSS is running, so its limiter can be used.
+pub fn rtss_running() -> bool {
+    !rtss_window().is_null()
+}
 impl Rtss {
     fn open() -> Result<Self, String> {
-        let window = unsafe {
-            let a = FindWindowW(ptr::null(), wide("RTSS").as_ptr());
-            if a.is_null() {
-                FindWindowW(ptr::null(), wide("RivaTuner Statistics Server").as_ptr())
-            } else {
-                a
-            }
-        };
+        let window = rtss_window();
         if window.is_null() {
             return Err("RTSS is not running. Open RTSS to use its limiter.".into());
         }

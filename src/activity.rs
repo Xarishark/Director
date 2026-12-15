@@ -114,7 +114,7 @@ fn level(record: &Record) -> Level {
     match record.outcome.as_str() {
         outcome if is_error(outcome) => Level::Error,
         "exit" if record.detail != "0" => Level::Error,
-        "unavailable" | "unreachable" | "dropped" | "stopped" => Level::Warning,
+        "unavailable" | "unreachable" | "dropped" | "stopped" | "skipped" => Level::Warning,
         "ok" | "finished" | "closed" | "exit" | "reported" | "read" | "selected" => Level::Ok,
         _ => Level::Info,
     }
@@ -144,6 +144,7 @@ pub fn step_name(step: &str) -> String {
         "scene.last-run" => "Save run result",
         "scene.notification" => "Show notification",
         "scene.result" => "Scene result",
+        "scene.fps" => "FPS limit",
         "update.check" => "Check for updates",
         "tv.request" => "TV request",
         "tv.request.sent" => "TV request sent",
@@ -380,9 +381,14 @@ fn action(draft: Draft, command_line: bool, last_run: Option<(&LastRun, u64)>) -
         .max()
         .unwrap_or(Level::Ok)
         .max(Level::Ok);
-    let mut problem = steps
+    // The first error, or else the first warning, explains the card.
+    let mut problem = [Level::Error, Level::Warning]
         .iter()
-        .find(|step| step.level == Level::Error && !step.detail.is_empty())
+        .find_map(|&wanted| {
+            steps
+                .iter()
+                .find(|step| step.level == wanted && !step.detail.is_empty())
+        })
         .map(|step| step.detail.clone());
     let mut title = draft.title;
     let mut subtitle = String::new();
@@ -773,6 +779,23 @@ mod tests {
             level(&rec(0, 0, 0, "tv.wake", "unreachable", "")),
             Level::Warning
         );
+        // A skipped FPS limit makes the scene's card amber and explains it.
+        let skipped = [
+            rec(1, 4, 0, "app.operation", "started", "Applying scene…"),
+            rec(2, 4, 0, "scene.fps", "skipped", "RTSS isn’t running."),
+            rec(
+                3,
+                4,
+                0,
+                "scene.result",
+                "ok",
+                "GAME — “GAME” applied without its FPS limit.",
+            ),
+        ];
+        let action = &group(&skipped, None)[0].actions[0];
+        assert_eq!(action.level, Level::Warning);
+        assert_eq!(action.problem.as_deref(), Some("RTSS isn’t running."));
+        assert_eq!(action.subtitle, "GAME");
     }
 
     #[test]

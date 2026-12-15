@@ -77,6 +77,7 @@ pub fn load_run_plan(id: &str, name: &str, notify: bool) -> Result<Plan, String>
             success: false,
             message: "Scene could not start.".into(),
             details: vec![error.clone()],
+            warnings: vec![],
         };
         save_result(name, "Checking scene", &report, notify);
     })
@@ -174,6 +175,7 @@ pub fn end(
                 success: false,
                 message: error,
                 details: vec![],
+                warnings: vec![],
             };
         }
         Ok(None) => {}
@@ -183,6 +185,7 @@ pub fn end(
             success: true,
             message: "No scene is active.".into(),
             details: vec![],
+            warnings: vec![],
         };
     };
     let scene = scenes::load(&scenes::path().unwrap_or_default())
@@ -216,6 +219,7 @@ pub fn end(
             format!("“{name}” ended, but some leave actions failed.")
         },
         details,
+        warnings: vec![],
     }
 }
 
@@ -329,6 +333,10 @@ fn paused(cancel: &AtomicBool, deadline: Instant) -> Result<(), String> {
 }
 impl<F: FnMut(&crate::display::displays::Preset) -> bool> scenes::Backend for WindowsScene<F> {
     type Snapshot = Snapshot;
+    fn fps_unavailable(&mut self, request: &crate::fps::Request) -> Option<String> {
+        (request.provider == crate::fps::Provider::Rtss && !crate::fps::windows_fps::rtss_running())
+            .then(|| "RTSS isn’t running.".into())
+    }
     fn snapshot(&mut self, plan: &Plan) -> Result<Snapshot, String> {
         let fps = if let Some(request) = &plan.scene.fps {
             request.validate()?;
