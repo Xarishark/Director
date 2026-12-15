@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod audio;
 #[cfg(windows)]
 pub mod backup;

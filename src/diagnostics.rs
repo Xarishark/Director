@@ -290,7 +290,7 @@ mod tests {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct LastRun {
     pub name: String,
     pub completed_at: String,
