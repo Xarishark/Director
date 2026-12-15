@@ -407,6 +407,19 @@ impl DirectorApp {
                             })),
                     ),
                     ui::setting(
+                        "Skip the FPS limit when RTSS isn’t running",
+                        "Applies the rest of the scene and says the limit was left out. Off: the scene stops before changing anything.",
+                        ToggleSwitch::new()
+                            .automation_name("Skip the FPS limit when RTSS isn’t running")
+                            .is_on(prefs.is_some_and(|p| p.skip_fps_without_rtss))
+                            .is_enabled(editable)
+                            .on_toggled(cx.callback(|skip| {
+                                Message::Tip(crate::gui::tv_tip_ui::TipMessage::SkipFpsWithoutRtss(
+                                    skip,
+                                ))
+                            })),
+                    ),
+                    ui::setting(
                         "Device wait (seconds)",
                         "How long to wait for TVs, audio devices and setup apps to appear.",
                         seconds(

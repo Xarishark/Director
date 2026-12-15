@@ -803,6 +803,11 @@ impl DirectorApp {
                 self.scene.remaining = None;
                 self.scene.active = director::scene::scene_session::active();
                 match result {
+                    // A run that left something out stays on screen as a warning.
+                    Ok(r) if r.success && !r.warnings.is_empty() => {
+                        self.error = false;
+                        self.warn(r.message, r.details.join("\n"));
+                    }
                     Ok(r) => {
                         self.error = !r.success;
                         self.status = r.message;
