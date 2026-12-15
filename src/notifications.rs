@@ -101,13 +101,30 @@ fn show(run: &LastRun, id: &str) -> windows::core::Result<()> {
     if !allowed(notifier.Setting()) {
         return Ok(());
     }
-    let stage = run.failed_stage.as_deref().unwrap_or_default();
     let xml = XmlDocument::new()?;
-    xml.LoadXml(&HSTRING::from(format!(
-        "<toast activationType=\"protocol\" launch=\"{PREFIX}{id}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text><text>{}</text></binding></visual></toast>",
-        escape(&run.name), escape(&format!("Step: {stage}")), escape(&run.message)
-    )))?;
+    xml.LoadXml(&HSTRING::from(toast_xml(run, id)))?;
     notifier.Show(&ToastNotification::CreateToastNotification(&xml)?)
+}
+
+/// The failure toast: "NAME failed" as the title, the reason as the body, the step and
+/// overall result as small attribution text, and a button that opens the run in Director.
+fn toast_xml(run: &LastRun, id: &str) -> String {
+    let reason = if run.details.is_empty() {
+        run.message.clone()
+    } else {
+        run.details.join(" ")
+    };
+    let context = match (&run.failed_stage, run.details.is_empty()) {
+        (Some(stage), false) => format!("{stage} · {}", run.message),
+        (Some(stage), true) => stage.clone(),
+        (None, _) => String::new(),
+    };
+    format!(
+        "<toast activationType=\"protocol\" launch=\"{PREFIX}{id}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text><text placement=\"attribution\">{}</text></binding></visual><actions><action content=\"View details\" activationType=\"protocol\" arguments=\"{PREFIX}{id}\"/></actions></toast>",
+        escape(&format!("{} failed", run.name)),
+        escape(&reason),
+        escape(&context),
+    )
 }
 
 #[cfg(test)]
@@ -125,6 +142,27 @@ mod tests {
             assert_eq!(activation_id(uri), None);
         }
         assert_eq!(escape("A & <B>"), "A &amp; &lt;B&gt;");
+    }
+    #[test]
+    fn toast_leads_with_the_reason_and_links_to_the_run() {
+        let mut run = LastRun {
+            name: "GAME <1>".into(),
+            completed_at: String::new(),
+            failed_stage: Some("Checking current settings".into()),
+            message: "Scene was not applied.".into(),
+            details: vec!["RTSS is not running. Open RTSS to use its limiter.".into()],
+        };
+        let xml = toast_xml(&run, "42");
+        assert!(xml.contains("<text>GAME &lt;1&gt; failed</text>"));
+        assert!(xml.contains("<text>RTSS is not running. Open RTSS to use its limiter.</text>"));
+        assert!(xml.contains(
+            "<text placement=\"attribution\">Checking current settings · Scene was not applied.</text>"
+        ));
+        assert!(xml.contains("arguments=\"director-run://result/42\""));
+        run.details.clear();
+        let xml = toast_xml(&run, "42");
+        assert!(xml.contains("<text>Scene was not applied.</text>"));
+        assert!(xml.contains("<text placement=\"attribution\">Checking current settings</text>"));
     }
     #[test]
     fn unreadable_setting_still_shows_but_disabled_does_not() {
