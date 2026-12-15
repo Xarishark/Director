@@ -30,6 +30,8 @@ pub(crate) const PAGE_PADDING_Y: f64 = 20.0;
 
 /// Green for a positive state marker (the active scene's dot), next to normal text.
 pub(crate) const SUCCESS: Color = Color::rgb(108, 203, 95);
+/// Amber for a warning marker (a log step that was unreachable or skipped), on either theme.
+pub(crate) const CAUTION: Color = Color::rgb(230, 160, 0);
 /// A faint translucent layer for panels inside a card (previews, hero panels).
 pub(crate) const SUBTLE_FILL: Color = Color::argb(18, 128, 128, 128);
 /// The background behind commands and other monospace text.
