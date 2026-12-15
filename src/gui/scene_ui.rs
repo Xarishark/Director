@@ -807,12 +807,8 @@ impl DirectorApp {
                         self.error = !r.success;
                         self.status = r.message;
                         self.details = r.details.join("\n");
+                        // windows_scenes logs the result as `scene.result`.
                         self.announce(cx);
-                        director::diagnostics::event(
-                            "scene.result",
-                            if r.success { "ok" } else { "error" },
-                            &format!("{} {}", self.status, self.details),
-                        );
                     }
                     Err(e) => self.failure(e),
                 }

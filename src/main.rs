@@ -65,6 +65,8 @@ struct DirectorApp {
     inputs: Vec<Output>,
     pane_open: bool,
     options_dialog: Option<options_ui::OptionsDialog>,
+    /// The Logs page, open over Options.
+    logs: Option<options_ui::LogsPage>,
     audio_relink: Option<audio_relink_ui::RelinkDraft>,
     busy: bool,
     guard_ready: bool,
@@ -110,6 +112,10 @@ impl DirectorApp {
         };
         self.scene.open = None;
         self.scene.snapshot = None;
+        // Leaving Options, or choosing it again, closes its Logs page.
+        if self.page != next || next == Page::Options {
+            self.logs = None;
+        }
         if self.page == next {
             return;
         }
@@ -255,6 +261,7 @@ impl Component for DirectorApp {
             pane_open: true,
             audio_relink: None,
             options_dialog: None,
+            logs: None,
             busy: false,
             guard_ready: false,
             guard_error: None,

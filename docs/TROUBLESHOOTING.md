@@ -2,7 +2,7 @@
 
 ## When a scene fails
 
-**Options → View logs** shows the result of the latest scene run, from the window or the CLI, followed by recent log entries. Look for the step that failed and whether the restore of your previous settings succeeded.
+**Options → View logs** opens the Logs page. A banner at the top shows the latest scene run, from the window or the CLI: red when it failed, with the step and the reason, green when it applied. Below it, each time Director ran (the window or a command line) is listed by day, newest first, with one card per thing it did. Failed actions are marked red and open by themselves; select any card to see its steps, their timings and details. Quiet, successful reads are folded into one "Routine activity" card. **Problems only** hides everything that went fine, the filter box finds a TV, scene or error by text, and **Copy** puts the entries shown on the clipboard for an issue. Look for the step that failed and whether the restore of your previous settings succeeded.
 
 Turn on **Notify when CLI scenes fail** in Options to get a Windows notification when a scene started from a shortcut, script or Stream Deck fails. The notification names the scene, gives the reason and the step it stopped at; choosing it or **View details** opens that run's result in Director. With **Do not disturb** on, Windows only files it in the notification centre; to let it pop up anyway, add Director under **Settings → System → Notifications → Set priority notifications**.
 
