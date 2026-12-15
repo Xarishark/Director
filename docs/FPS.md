@@ -1,6 +1,8 @@
 # FPS limits
 
-Director sets the global frame rate limit in the NVIDIA driver or in RivaTuner Statistics Server (RTSS). It talks to both directly, so no extra tools are needed, and Director doesn't need to stay open afterwards. RTSS must be installed and running to use its limit. If it isn't running, a scene with an RTSS limit stops before changing anything; with **Skip the FPS limit when RTSS isn't running** on in Options, it applies the rest of the scene instead and reports that the limit was left out. The exit code is then 0.
+Director sets the global frame rate limit in the NVIDIA driver or in RivaTuner Statistics Server (RTSS). It talks to both directly, so no extra tools are needed, and Director doesn't need to stay open afterwards. RTSS must be installed and running to use its limit. If it isn't running, a scene with an RTSS limit stops before changing anything.
+
+With **Skip the FPS limit if it can't be set** on in Options, a scene whose limit can't be read or set (RTSS closed, the NVIDIA driver refusing it) applies the rest of the scene instead. If the limit was half-changed, the previous one is put back first. The result says the limit was left out, the exit code is 0, and a failed-scene notification, when turned on, says so too.
 
 ## Use it
 
