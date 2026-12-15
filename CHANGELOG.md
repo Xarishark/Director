@@ -2,6 +2,10 @@
 
 Each release's installer and full notes are on [GitHub Releases](https://github.com/Xarishark/Director/releases).
 
+## Unreleased
+
+- **CLI failure notifications** now appear. Director asked Windows whether notifications were allowed before showing one, and Windows always answers that with an error for desktop apps, so the toast was never sent. The toast also reads better: "GAME failed" as the title, the reason underneath, the step it stopped at in small text, and a **View details** button.
+
 ## 0.14.0 (2026-12-02)
 
 - **Updates**: Director checks GitHub for a newer version when the window opens and offers **Install update**, which downloads setup, verifies its SHA-256 checksum and starts it. Turn the check off or check by hand in **Options → About**; `director update [--install]` does the same from a terminal.
