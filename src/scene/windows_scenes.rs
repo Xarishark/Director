@@ -97,6 +97,12 @@ fn load_return_plan() -> Result<Option<Plan>, String> {
 
 fn save_result(name: &str, stage: &str, report: &scenes::Report, notify: bool) {
     let run = crate::diagnostics::LastRun::new(name, stage, report);
+    // One line per run, from the window or the command line, that the Logs page shows.
+    crate::diagnostics::event(
+        "scene.result",
+        if report.success { "ok" } else { "error" },
+        &crate::activity::scene_result(&run),
+    );
     crate::diagnostics::result("scene.last-run", &run.save());
     if notify
         && !report.success

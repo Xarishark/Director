@@ -386,10 +386,23 @@ fn action(draft: Draft, command_line: bool, last_run: Option<(&LastRun, u64)>) -
         .map(|step| step.detail.clone());
     let mut title = draft.title;
     let mut subtitle = String::new();
+    // Runs log their scene name and reason as `scene.result` (see `scene_result`).
+    let result = steps
+        .iter()
+        .find(|s| s.step == "scene.result")
+        .and_then(|s| Some((s.detail.split_once(" — ")?, s.level)));
+    if let Some(((name, reason), result_level)) = result {
+        subtitle = name.to_owned();
+        if result_level == Level::Error {
+            problem = Some(reason.to_owned());
+        }
+    }
     if command_line {
         if steps.iter().any(|s| s.step == "scene.apply") {
             title = "Apply scene".into();
-            if let Some((run, at)) = last_run
+            // Older logs have no `scene.result` from the command line; the last run fills in.
+            if result.is_none()
+                && let Some((run, at)) = last_run
                 && at.abs_diff(draft.start_ms) < 10_000
             {
                 subtitle = run.name.clone();
@@ -417,6 +430,19 @@ fn action(draft: Draft, command_line: bool, last_run: Option<(&LastRun, u64)>) -
         steps,
         routine: false,
     }
+}
+
+/// The `scene.result` log detail for a run: "NAME — message", then where and why it failed.
+pub fn scene_result(run: &LastRun) -> String {
+    let mut text = format!("{} — {}", run.name, run.message);
+    if let Some(stage) = &run.failed_stage {
+        text.push_str(&format!(" {stage}:"));
+    }
+    for detail in &run.details {
+        text.push(' ');
+        text.push_str(detail);
+    }
+    text
 }
 
 /// Days since 1970-01-01 for a proleptic Gregorian date.
@@ -616,6 +642,49 @@ mod tests {
         assert_eq!(action.steps[0].level, Level::Ok);
         assert_eq!(action.steps[0].detail, "scene-1");
         assert_eq!(action.steps[2].detail, "Exit code 1");
+    }
+
+    #[test]
+    fn scene_result_lines_name_older_runs_without_the_last_run() {
+        let detail = scene_result(&failed_run());
+        assert_eq!(
+            detail,
+            "GAME — Scene was not applied. Checking current settings: RTSS is not running. Open RTSS to use its limiter."
+        );
+        let records = [
+            rec(10, 3, 1, "app.cli", "started", ""),
+            rec(11, 3, 2, "scene.apply", "started", "scene-1"),
+            rec(12, 3, 2, "scene.apply", "finished", "elapsed_ms=1"),
+            rec(13, 3, 1, "scene.result", "error", &detail),
+            rec(
+                14,
+                3,
+                1,
+                "scene.notification",
+                "error",
+                "Element not found.",
+            ),
+            rec(15, 3, 0, "app.cli", "exit", "1"),
+        ];
+        let sessions = group(&records, None);
+        let action = &sessions[0].actions[0];
+        assert_eq!(
+            (action.title.as_str(), action.subtitle.as_str()),
+            ("Apply scene", "GAME")
+        );
+        assert_eq!(
+            action.problem.as_deref(),
+            Some(
+                "Scene was not applied. Checking current settings: RTSS is not running. Open RTSS to use its limiter."
+            )
+        );
+        let ok = LastRun {
+            failed_stage: None,
+            details: vec![],
+            message: "Scene applied.".into(),
+            ..failed_run()
+        };
+        assert_eq!(scene_result(&ok), "GAME — Scene applied.");
     }
 
     #[test]
