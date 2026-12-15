@@ -4,7 +4,7 @@
 
 **Options → View logs** shows the result of the latest scene run, from the window or the CLI, followed by recent log entries. Look for the step that failed and whether the restore of your previous settings succeeded.
 
-Turn on **Notify when CLI scenes fail** in Options to get a Windows notification when a scene started from a shortcut, script or Stream Deck fails. Choosing the notification opens that run's result in Director.
+Turn on **Notify when CLI scenes fail** in Options to get a Windows notification when a scene started from a shortcut, script or Stream Deck fails. The notification names the scene, gives the reason and the step it stopped at; choosing it or **View details** opens that run's result in Director. With **Do not disturb** on, Windows only files it in the notification centre; to let it pop up anyway, add Director under **Settings → System → Notifications → Set priority notifications**.
 
 Common causes:
 
