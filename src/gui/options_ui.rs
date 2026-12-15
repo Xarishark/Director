@@ -407,14 +407,14 @@ impl DirectorApp {
                             })),
                     ),
                     ui::setting(
-                        "Skip the FPS limit when RTSS isn’t running",
-                        "Applies the rest of the scene and says the limit was left out. Off: the scene stops before changing anything.",
+                        "Skip the FPS limit if it can’t be set",
+                        "When RTSS isn’t running or the NVIDIA driver refuses, apply the rest of the scene and say the limit was left out. Off: the scene stops and undoes its changes.",
                         ToggleSwitch::new()
-                            .automation_name("Skip the FPS limit when RTSS isn’t running")
-                            .is_on(prefs.is_some_and(|p| p.skip_fps_without_rtss))
+                            .automation_name("Skip the FPS limit if it can’t be set")
+                            .is_on(prefs.is_some_and(|p| p.skip_failed_fps_limit))
                             .is_enabled(editable)
                             .on_toggled(cx.callback(|skip| {
-                                Message::Tip(crate::gui::tv_tip_ui::TipMessage::SkipFpsWithoutRtss(
+                                Message::Tip(crate::gui::tv_tip_ui::TipMessage::SkipFailedFpsLimit(
                                     skip,
                                 ))
                             })),
@@ -851,6 +851,8 @@ impl DirectorApp {
                     .is_closable(false)
                     .severity(if failed {
                         InfoBarSeverity::Error
+                    } else if run.partial() {
+                        InfoBarSeverity::Warning
                     } else {
                         InfoBarSeverity::Success
                     })

@@ -38,7 +38,8 @@ pub fn read_run(id: &str) -> Result<Option<LastRun>, String> {
 }
 
 pub(crate) fn report(run: &LastRun) -> Result<(), String> {
-    if run.failed_stage.is_none()
+    // Failed runs, and runs that applied but left something out (a skipped FPS limit).
+    if (run.failed_stage.is_none() && !run.partial())
         || !preferences::load(&preferences::path()?)?.notify_scene_failures
     {
         return Ok(());
@@ -109,19 +110,29 @@ fn show(run: &LastRun, id: &str) -> windows::core::Result<()> {
 /// The failure toast: "NAME failed" as the title, the reason as the body, the step and
 /// overall result as small attribution text, and a button that opens the run in Director.
 fn toast_xml(run: &LastRun, id: &str) -> String {
-    let reason = if run.details.is_empty() {
-        run.message.clone()
+    let (title, reason, context) = if run.partial() {
+        // "“GAME” applied without its FPS limit." → the title, the skip reason underneath.
+        (
+            run.message.trim_end_matches('.').to_owned(),
+            run.warnings.join(" "),
+            "The rest of the scene was applied.".to_owned(),
+        )
     } else {
-        run.details.join(" ")
-    };
-    let context = match (&run.failed_stage, run.details.is_empty()) {
-        (Some(stage), false) => format!("{stage} · {}", run.message),
-        (Some(stage), true) => stage.clone(),
-        (None, _) => String::new(),
+        let reason = if run.details.is_empty() {
+            run.message.clone()
+        } else {
+            run.details.join(" ")
+        };
+        let context = match (&run.failed_stage, run.details.is_empty()) {
+            (Some(stage), false) => format!("{stage} · {}", run.message),
+            (Some(stage), true) => stage.clone(),
+            (None, _) => String::new(),
+        };
+        (format!("{} failed", run.name), reason, context)
     };
     format!(
         "<toast activationType=\"protocol\" launch=\"{PREFIX}{id}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text><text placement=\"attribution\">{}</text></binding></visual><actions><action content=\"View details\" activationType=\"protocol\" arguments=\"{PREFIX}{id}\"/></actions></toast>",
-        escape(&format!("{} failed", run.name)),
+        escape(&title),
         escape(&reason),
         escape(&context),
     )
@@ -151,6 +162,7 @@ mod tests {
             failed_stage: Some("Checking current settings".into()),
             message: "Scene was not applied.".into(),
             details: vec!["RTSS is not running. Open RTSS to use its limiter.".into()],
+            warnings: vec![],
         };
         let xml = toast_xml(&run, "42");
         assert!(xml.contains("<text>GAME &lt;1&gt; failed</text>"));
@@ -163,6 +175,23 @@ mod tests {
         let xml = toast_xml(&run, "42");
         assert!(xml.contains("<text>Scene was not applied.</text>"));
         assert!(xml.contains("<text placement=\"attribution\">Checking current settings</text>"));
+        // Applied without the FPS limit: its own wording, still a notification.
+        let partial = LastRun {
+            failed_stage: None,
+            message: "“GAME” applied without its FPS limit.".into(),
+            details: vec![],
+            warnings: vec!["FPS limit skipped: RTSS is not running.".into()],
+            ..run
+        };
+        assert!(partial.partial());
+        let xml = toast_xml(&partial, "7");
+        assert!(xml.contains("<text>“GAME” applied without its FPS limit</text>"));
+        assert!(xml.contains("<text>FPS limit skipped: RTSS is not running.</text>"));
+        assert!(
+            xml.contains(
+                "<text placement=\"attribution\">The rest of the scene was applied.</text>"
+            )
+        );
     }
     #[test]
     fn unreadable_setting_still_shows_but_disabled_does_not() {

@@ -297,22 +297,27 @@ pub struct LastRun {
     pub failed_stage: Option<String>,
     pub message: String,
     pub details: Vec<String>,
+    /// What a successful run left out (a skipped FPS limit). Absent in older records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl LastRun {
     pub fn new(name: &str, stage: &str, report: &crate::scene::scenes::Report) -> Self {
+        let bounded_list =
+            |list: &[String]| list.iter().take(64).map(|detail| bounded(detail)).collect();
         Self {
             name: bounded(name),
             completed_at: timestamp_utc(),
             failed_stage: (!report.success).then(|| bounded(stage)),
             message: bounded(&report.message),
-            details: report
-                .details
-                .iter()
-                .take(64)
-                .map(|detail| bounded(detail))
-                .collect(),
+            details: bounded_list(&report.details),
+            warnings: bounded_list(&report.warnings),
         }
+    }
+    /// Applied, but with something left out.
+    pub fn partial(&self) -> bool {
+        self.failed_stage.is_none() && !self.warnings.is_empty()
     }
 
     pub fn save(&self) -> Result<(), String> {

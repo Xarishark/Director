@@ -606,6 +606,7 @@ mod tests {
             failed_stage: Some("Checking current settings".into()),
             message: "Scene was not applied.".into(),
             details: vec!["RTSS is not running. Open RTSS to use its limiter.".into()],
+            warnings: vec![],
         }
     }
 
