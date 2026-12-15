@@ -81,6 +81,13 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Unpackaged desktop apps cannot read their notification setting: Windows
+/// returns "Element not found" (0x80070490). Only skip the toast when Windows
+/// clearly says it is turned off; otherwise Windows applies the user's choice.
+fn allowed(setting: windows::core::Result<NotificationSetting>) -> bool {
+    setting.map_or(true, |setting| setting == NotificationSetting::Enabled)
+}
+
 fn show(run: &LastRun, id: &str) -> windows::core::Result<()> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     struct Apartment;
@@ -91,7 +98,7 @@ fn show(run: &LastRun, id: &str) -> windows::core::Result<()> {
     }
     let _apartment = Apartment;
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?;
-    if notifier.Setting()? != NotificationSetting::Enabled {
+    if !allowed(notifier.Setting()) {
         return Ok(());
     }
     let stage = run.failed_stage.as_deref().unwrap_or_default();
@@ -118,5 +125,14 @@ mod tests {
             assert_eq!(activation_id(uri), None);
         }
         assert_eq!(escape("A & <B>"), "A &amp; &lt;B&gt;");
+    }
+    #[test]
+    fn unreadable_setting_still_shows_but_disabled_does_not() {
+        let not_found =
+            windows::core::Error::from_hresult(windows::core::HRESULT(0x8007_0490_u32 as i32));
+        assert!(allowed(Err(not_found)));
+        assert!(allowed(Ok(NotificationSetting::Enabled)));
+        assert!(!allowed(Ok(NotificationSetting::DisabledForUser)));
+        assert!(!allowed(Ok(NotificationSetting::DisabledByGroupPolicy)));
     }
 }
