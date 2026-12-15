@@ -22,6 +22,7 @@ pub(crate) enum TipMessage {
     Show(bool),
     NotifySceneFailures(bool),
     KeepCompleted(bool),
+    SkipFailedFpsLimit(bool),
     DeviceWait(Option<f64>),
     InputGuard(Option<f64>),
     CheckUpdates(bool),
@@ -65,6 +66,7 @@ impl DirectorApp {
             message @ (TipMessage::Show(_)
             | TipMessage::NotifySceneFailures(_)
             | TipMessage::KeepCompleted(_)
+            | TipMessage::SkipFailedFpsLimit(_)
             | TipMessage::CheckUpdates(_)
             | TipMessage::HideNextSceneTip
             | TipMessage::DeviceWait(Some(_))
@@ -84,6 +86,7 @@ impl DirectorApp {
                         next.notify_scene_failures = enabled
                     }
                     TipMessage::KeepCompleted(keep) => next.keep_completed_changes = keep,
+                    TipMessage::SkipFailedFpsLimit(skip) => next.skip_failed_fps_limit = skip,
                     TipMessage::CheckUpdates(on) => next.check_for_updates = on,
                     TipMessage::HideNextSceneTip => next.hide_next_scene_tip = true,
                     TipMessage::DeviceWait(Some(seconds)) => {

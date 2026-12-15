@@ -407,6 +407,19 @@ impl DirectorApp {
                             })),
                     ),
                     ui::setting(
+                        "Skip the FPS limit if it can’t be set",
+                        "When RTSS isn’t running or the NVIDIA driver refuses, apply the rest of the scene and say the limit was left out. Off: the scene stops and undoes its changes.",
+                        ToggleSwitch::new()
+                            .automation_name("Skip the FPS limit if it can’t be set")
+                            .is_on(prefs.is_some_and(|p| p.skip_failed_fps_limit))
+                            .is_enabled(editable)
+                            .on_toggled(cx.callback(|skip| {
+                                Message::Tip(crate::gui::tv_tip_ui::TipMessage::SkipFailedFpsLimit(
+                                    skip,
+                                ))
+                            })),
+                    ),
+                    ui::setting(
                         "Device wait (seconds)",
                         "How long to wait for TVs, audio devices and setup apps to appear.",
                         seconds(
@@ -838,6 +851,8 @@ impl DirectorApp {
                     .is_closable(false)
                     .severity(if failed {
                         InfoBarSeverity::Error
+                    } else if run.partial() {
+                        InfoBarSeverity::Warning
                     } else {
                         InfoBarSeverity::Success
                     })

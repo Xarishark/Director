@@ -77,6 +77,7 @@ pub fn load_run_plan(id: &str, name: &str, notify: bool) -> Result<Plan, String>
             success: false,
             message: "Scene could not start.".into(),
             details: vec![error.clone()],
+            warnings: vec![],
         };
         save_result(name, "Checking scene", &report, notify);
     })
@@ -105,7 +106,7 @@ fn save_result(name: &str, stage: &str, report: &scenes::Report, notify: bool) {
     );
     crate::diagnostics::result("scene.last-run", &run.save());
     if notify
-        && !report.success
+        && (!report.success || !report.warnings.is_empty())
         && let Err(error) = crate::notifications::report(&run)
     {
         crate::diagnostics::event("scene.notification", "error", &error);
@@ -174,6 +175,7 @@ pub fn end(
                 success: false,
                 message: error,
                 details: vec![],
+                warnings: vec![],
             };
         }
         Ok(None) => {}
@@ -183,6 +185,7 @@ pub fn end(
             success: true,
             message: "No scene is active.".into(),
             details: vec![],
+            warnings: vec![],
         };
     };
     let scene = scenes::load(&scenes::path().unwrap_or_default())
@@ -216,6 +219,7 @@ pub fn end(
             format!("“{name}” ended, but some leave actions failed.")
         },
         details,
+        warnings: vec![],
     }
 }
 
@@ -329,6 +333,22 @@ fn paused(cancel: &AtomicBool, deadline: Instant) -> Result<(), String> {
 }
 impl<F: FnMut(&crate::display::displays::Preset) -> bool> scenes::Backend for WindowsScene<F> {
     type Snapshot = Snapshot;
+    fn fps_unavailable(&mut self, request: &crate::fps::Request) -> Option<String> {
+        // Open and read it exactly as the scene would, then let go: only one FPS method may
+        // be open at a time, and `snapshot` opens it again.
+        crate::fps::windows_fps::WindowsFps::open(request.provider)
+            .and_then(|mut provider| crate::fps::Backend::snapshot(&mut provider))
+            .err()
+    }
+    fn undo_fps(&mut self, snapshot: &Snapshot) -> Result<(), String> {
+        if !std::mem::take(&mut self.fps_attempted) {
+            return Ok(());
+        }
+        match (&mut self.fps, &snapshot.fps) {
+            (Some(provider), Some(saved)) => crate::fps::restore_verified(provider, saved),
+            _ => Ok(()),
+        }
+    }
     fn snapshot(&mut self, plan: &Plan) -> Result<Snapshot, String> {
         let fps = if let Some(request) = &plan.scene.fps {
             request.validate()?;
