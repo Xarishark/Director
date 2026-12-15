@@ -6,6 +6,7 @@ Each release's installer and full notes are on [GitHub Releases](https://github.
 
 - **CLI failure notifications** now appear. Director asked Windows whether notifications were allowed before showing one, and Windows always answers that with an error for desktop apps, so the toast was never sent. The toast also reads better: "GAME failed" as the title, the reason underneath, the step it stopped at in small text, and a **View details** button.
 - **Logs page**: **Options → View logs** opens a page instead of a dialog. The latest scene run sits in a red or green banner. Below it, each time Director ran (the window or a command line) is listed by day, with one card per action: green, red or amber status marks, failures open with their reason, and quiet reads folded into one "Routine activity" card. **Problems only**, a text filter and **Copy** help when reporting an issue. Scene results from the command line are now logged with the scene's name.
+- **Skip the FPS limit when RTSS isn't running**: a new option in **Options → Applying scenes**. When it's on, a scene whose FPS step uses RTSS applies everything else and reports "applied without its FPS limit" as a warning, instead of stopping before it changes anything. Off by default.
 
 ## 0.14.0 (2026-12-02)
 

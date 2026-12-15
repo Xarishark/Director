@@ -9,6 +9,7 @@ Turn on **Notify when CLI scenes fail** in Options to get a Windows notification
 Common causes:
 
 - **A device didn't appear in time.** A TV's HDMI audio, or a screen that's slow to wake, can take longer than the device wait. Raise **Device wait (seconds)** in Options (up to 120 seconds).
+- **RTSS isn't running.** A scene with an RTSS FPS limit stops at "Checking current settings" before changing anything. Open RTSS, or turn on **Skip the FPS limit when RTSS isn't running** in Options to apply the rest of the scene without the limit.
 - **A display preset no longer matches your hardware.** A new cable, port or driver can change a screen's Windows device path. Edit the preset, or capture it again.
 - **A saved audio device has a new ID.** Use **Relink device…** in the scene's Sound step. See [Sound](SOUND.md).
 - **The TV didn't respond.** Check that it's on the same network, has the same IP address, and has network standby or mobile power-on enabled for Wake. See [TVs](TVS.md).
