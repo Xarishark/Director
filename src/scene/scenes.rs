@@ -146,8 +146,8 @@ pub struct ScenePolicy {
     pub wait_seconds: u16,
     /// How long a TV that reports its input is held on the scene's input (0 = off).
     pub input_guard_seconds: u16,
-    /// Leave the FPS limit out, instead of stopping the scene, when its tool isn't running.
-    pub skip_unavailable_fps: bool,
+    /// Leave the FPS limit out, instead of stopping the scene, when it can't be read or set.
+    pub skip_failed_fps: bool,
 }
 impl Default for ScenePolicy {
     fn default() -> Self {
@@ -155,7 +155,7 @@ impl Default for ScenePolicy {
             keep_completed: false,
             wait_seconds: 30,
             input_guard_seconds: crate::tv::tv_input_guard::DEFAULT_SECONDS,
-            skip_unavailable_fps: false,
+            skip_failed_fps: false,
         }
     }
 }
@@ -559,9 +559,14 @@ pub struct Report {
 }
 pub trait Backend {
     type Snapshot;
-    /// Why the FPS limit's tool can't be used right now (RTSS isn't running), or `None`.
+    /// Why the scene's FPS method can't be read right now (RTSS isn't running, the NVIDIA
+    /// driver refused), or `None`.
     fn fps_unavailable(&mut self, _request: &crate::fps::Request) -> Option<String> {
         None
+    }
+    /// Put back only the FPS limit after its step failed, so the scene can carry on.
+    fn undo_fps(&mut self, _snapshot: &Self::Snapshot) -> Result<(), String> {
+        Ok(())
     }
     fn snapshot(&mut self, plan: &Plan) -> Result<Self::Snapshot, String>;
     fn tv(
@@ -599,7 +604,7 @@ pub fn apply(
         .scene
         .fps
         .as_ref()
-        .filter(|_| plan.policy.skip_unavailable_fps)
+        .filter(|_| plan.policy.skip_failed_fps)
         .and_then(|request| backend.fps_unavailable(request))
     {
         Some(reason) => {
@@ -658,7 +663,21 @@ pub fn apply(
                     0 => backend.tv(plan, cancel, &mut progress)?,
                     1 => backend.display(plan)?,
                     2 => backend.audio(plan, cancel, &mut progress)?,
-                    _ => backend.fps(plan)?,
+                    _ => match backend.fps(plan) {
+                        // With the preference on, a failed limit doesn't stop the scene: put the
+                        // old limit back and carry on with the steps after it.
+                        Err(e) if plan.policy.skip_failed_fps => {
+                            crate::diagnostics::event("scene.fps", "skipped", &e);
+                            warnings.push(format!("FPS limit skipped: {e}"));
+                            if let Err(undo) = backend.undo_fps(&snapshot) {
+                                warnings.push(format!(
+                                    "The previous FPS limit could not be put back: {undo}"
+                                ));
+                            }
+                            continue;
+                        }
+                        result => result?,
+                    },
                 }
                 if stage == 0
                     && plan
@@ -811,6 +830,10 @@ mod tests {
         fn fps_unavailable(&mut self, _: &crate::fps::Request) -> Option<String> {
             self.fps_missing.then(|| "RTSS isn't running.".into())
         }
+        fn undo_fps(&mut self, _: &()) -> Result<(), String> {
+            self.calls.push("undo-fps");
+            Ok(())
+        }
         fn snapshot(&mut self, _: &Plan) -> Result<(), String> {
             self.calls.push("snapshot");
             Ok(())
@@ -872,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_fps_tool_skips_only_the_fps_step_when_allowed() {
+    fn fps_limit_that_cannot_be_used_is_skipped_only_when_allowed() {
         let mut s = scene();
         s.fps = Some(crate::fps::Request {
             provider: crate::fps::Provider::Rtss,
@@ -889,7 +912,7 @@ mod tests {
         assert!(report.warnings.is_empty());
         assert_eq!(b.calls, ["snapshot", "fps", "launch"]);
         // On: the scene runs without its FPS step and says so.
-        p.policy.skip_unavailable_fps = true;
+        p.policy.skip_failed_fps = true;
         b.calls.clear();
         let report = apply(&mut b, &p, &AtomicBool::new(false), |_| {});
         assert!(report.success);
@@ -903,6 +926,20 @@ mod tests {
         let report = apply(&mut b, &p, &AtomicBool::new(false), |_| {});
         assert!(report.warnings.is_empty());
         assert_eq!(b.calls, ["snapshot", "fps", "launch"]);
+        // On, and setting the limit fails partway: only the limit is put back, and the
+        // steps after it still run.
+        b.fail = true;
+        b.calls.clear();
+        let report = apply(&mut b, &p, &AtomicBool::new(false), |_| {});
+        assert!(report.success);
+        assert_eq!(b.calls, ["snapshot", "fps", "undo-fps", "launch"]);
+        assert_eq!(report.warnings, ["FPS limit skipped: FPS write failed"]);
+        assert!(!report.details.iter().any(|d| d == "FPS limit completed."));
+        // Off: the same failure stops the scene and restores everything, as before.
+        p.policy.skip_failed_fps = false;
+        b.calls.clear();
+        assert!(!apply(&mut b, &p, &AtomicBool::new(false), |_| {}).success);
+        assert_eq!(b.calls, ["snapshot", "fps", "restore"]);
     }
 
     #[test]
